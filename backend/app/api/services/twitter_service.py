@@ -10,8 +10,11 @@ logger = logging.getLogger(__name__)
 
 class TwitterService:
     def __init__(self):
-        self.api_key = settings.TWITTER_API_KEY
-        self.base_url = "https://api.twitterapi.io/twitter/tweet/advanced_search"
+        key = settings.BLIPBIRD_API_KEY.strip()
+        self.use_blipbird = bool(key)
+        self.api_key = key or settings.TWITTER_API_KEY.strip()
+        host = "api.blipbird.com" if self.use_blipbird else "api.twitterapi.io"
+        self.base_url = f"https://{host}/twitter/tweet/advanced_search"
         logger.info(f"Initialized TwitterService with base URL: {self.base_url}")
         logger.debug(f"API Key loaded: {'Yes' if self.api_key else 'No'}")
 
@@ -44,7 +47,6 @@ class TwitterService:
                 f"Fetching tweets for usernames: {usernames}, limit: {limit}, hours: {hours}, filters: {filters}"
             )
             headers = {"X-API-Key": self.api_key}
-            logger.debug(f"Request headers: {headers}")
             all_tweets = []
 
             for username in usernames:
@@ -57,11 +59,12 @@ class TwitterService:
                     query += f" since:{start_time.strftime('%Y-%m-%d_%H:%M:%S_UTC')}"
 
                 params = {"query": query}
+                if self.use_blipbird:
+                    params["queryType"] = "Latest"
 
                 logger.info(f"Making request to Twitter API for username: {username}")
                 logger.debug(f"Request URL: {self.base_url}")
                 logger.debug(f"Request params: {params}")
-                logger.debug(f"Request headers: {headers}")
 
                 # Make API request
                 response = requests.get(
@@ -69,26 +72,24 @@ class TwitterService:
                     headers=headers,
                     params=params,
                     timeout=30,
+                    allow_redirects=False,
                 )
 
                 logger.info(f"Twitter API response status: {response.status_code}")
-                logger.debug(f"Response headers: {response.headers}")
-                logger.debug(f"Full API response: {response.text}")
 
                 if response.status_code != 200:
-                    logger.error(f"Twitter API error: {response.text}")
                     response.raise_for_status()
+                    raise RuntimeError(f"Unexpected search status {response.status_code}")
 
                 # Add tweets to collection
                 response_data = response.json()
-                logger.debug(f"Response data structure: {response_data}")
 
-                # Check if tweets exist in response
-                if "tweets" not in response_data:
-                    logger.warning(
-                        f"No 'tweets' field in response for username: {username}"
-                    )
-                    continue
+                if (
+                    not isinstance(response_data, dict)
+                    or response_data.get("status") == "error"
+                    or not isinstance(response_data.get("tweets"), list)
+                ):
+                    raise RuntimeError(f"Invalid Twitter search response for {username}")
 
                 tweets = response_data["tweets"]
                 logger.info(f"Retrieved {len(tweets)} tweets for username: {username}")
@@ -96,6 +97,9 @@ class TwitterService:
                 # Transform tweets to match expected format
                 transformed_tweets = []
                 for tweet in tweets:
+                    # A search hit without an author cannot populate a feed card.
+                    if not isinstance(tweet, dict) or not tweet.get("author"):
+                        continue
                     # Apply filters if they exist for this username
                     if filters and username in filters:
                         keywords = filters[username]

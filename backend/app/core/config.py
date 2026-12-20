@@ -1,3 +1,4 @@
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 from functools import lru_cache
 from typing import Optional
@@ -21,7 +22,8 @@ class Settings(BaseSettings):
     BACKEND_CORS_ORIGINS: list = ["http://localhost:3000"]
 
     # API Keys
-    TWITTER_API_KEY: str
+    TWITTER_API_KEY: str = ""
+    BLIPBIRD_API_KEY: str = ""
     FINNHUB_API_KEY: str
     FRED_API_KEY: str
 
@@ -33,6 +35,12 @@ class Settings(BaseSettings):
     # Apify
     APIFY_API_TOKEN: str
     APIFY_USER_ID: str = ""
+
+    @model_validator(mode="after")
+    def require_twitter_key(self):
+        if not (self.BLIPBIRD_API_KEY.strip() or self.TWITTER_API_KEY.strip()):
+            raise ValueError("Set BLIPBIRD_API_KEY or TWITTER_API_KEY")
+        return self
 
     class Config:
         env_file = ".env"
